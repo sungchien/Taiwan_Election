@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>2020年中華民國立法委員區域暨原住民選舉分析</title>
+    <title>中華民國立法委員區域暨原住民選舉分析</title>
     <!-- 引入 D3.js -->
     <script src="https://d3js.org/d3.v7.min.js"></script>
     <!-- 引入 TopoJSON 處理庫，以支援讀取 TopoJSON 檔案 -->
@@ -226,7 +226,17 @@
 </head>
 <body>
     <header>
-        <h1>2020年中華民國立法委員區域暨原住民選舉分析</h1>
+        <div style="display: flex; flex-direction: column; align-items: center; position: relative;">
+            <h1>中華民國立法委員區域暨原住民選舉分析</h1>
+            <!-- 標題右下方的下拉式選單 -->
+            <div style="align-self: flex-end; margin-top: 5px; margin-right: -40px; display: flex; align-items: center; gap: 6px;">
+                <label for="year-select" style="font-size: 0.9rem; font-weight: bold; color: #555;">年份：</label>
+                <select id="year-select" style="padding: 4px 10px; font-size: 0.85rem; border: 1.5px solid #D4A373; border-radius: 4px; background-color: #FFFFF0; color: #222; font-weight: bold; cursor: pointer; outline: none;">
+                    <option value="2020" selected>2020 年</option>
+                    <option value="2024">2024 年</option>
+                </select>
+            </div>
+        </div>
     </header>
     <main>
         <div id="left-panel">
@@ -251,12 +261,15 @@
         let dataByCounty = {};
         let totalSeats = 0;
         let partyStats = {};
+        let currentGeoData = null; // 儲存地圖資料，切換年份時不重繪地圖
+        let selectedCounty = null; // 紀錄當前選取之縣市
 
-        // 政黨代表色
+        // 政黨代表色 (支援 2020 與 2024 主要政黨)
         const partyColors = {
             "民主進步黨": "#1B9431",
             "中國國民黨": "#000095",
             "台灣基進": "#A73F24",
+            "台灣民眾黨": "#28C8C8",
             "無黨籍": "#666666"
         };
 
@@ -290,12 +303,14 @@
         
         // 渲染初始畫面 (全國政黨比例)
         function renderInitialState() {
-            d3.select("#panel-title").text("全國區域及原住民當選政黨比例");
+            const currentYear = d3.select("#year-select").node().value;
+            d3.select("#panel-title").text(`${currentYear}年 全國區域及原住民當選政黨比例`);
             d3.select("#reset-btn").style("display", "none");
             
             // 清除地圖與文字上的選擇標記
             d3.selectAll(".county").classed("selected", false);
             d3.selectAll(".county-label").classed("selected-label", false);
+            selectedCounty = null; // 清空選取紀錄
 
             const contentDiv = d3.select("#panel-content");
             contentDiv.html(""); // 清空內容
@@ -330,7 +345,8 @@
 
         // 渲染縣市詳細資料表
         function renderCountyData(countyName) {
-            d3.select("#panel-title").text(`${countyName} 立委當選名單`);
+            const currentYear = d3.select("#year-select").node().value;
+            d3.select("#panel-title").text(`${currentYear}年 ${countyName} 立委當選名單`);
             d3.select("#reset-btn").style("display", "block");
             
             const contentDiv = d3.select("#panel-content");
@@ -367,6 +383,8 @@
 
         // 高亮特定縣市的區塊與文字
         function selectCountyVisuals(countyName) {
+            selectedCounty = countyName; // 紀錄當前點選的縣市
+
             // 重置所有選取樣式
             d3.selectAll(".county").classed("selected", false);
             d3.selectAll(".county-label").classed("selected-label", false);
@@ -429,7 +447,7 @@
                     selectCountyVisuals(cName);
                     renderCountyData(cName);
                 })
-                // 滑鼠懸停於區塊：同步讓對應的文字標籤呈現粗體高亮（字體大小維持一致）
+                // 滑鼠懸停於區塊：同步讓對應的文字標籤呈現粗體高亮
                 .on("mouseover", function(event, d) {
                     let rawName = d.properties.name || d.properties.COUNTYNAME;
                     let cName = rawName.replace(/臺/g, "台"); 
@@ -493,19 +511,25 @@
                 });
         }
 
-        // === 異步載入與初始化啟動 ===
-        async function init() {
-            try {
-                // 同時動態加載同目錄下的 CSV 與 TopoJSON 檔案
-                const [csvData, geoData] = await Promise.all([
-                    d3.csv("2020_election.csv"),
-                    d3.json("taiwan-country.topo.json")
-                ]);
+        // === 動態載入並解析特定年份的 CSV 資料 ===
+        async function loadYearData(year) {
+            d3.select("#loading").style("display", "flex").text(`正在讀取 ${year} 年大選結果...`);
+            
+            // 對應的 CSV 檔案名稱（可依實際檔名微調）
+            const csvFilename = year === "2020" 
+                ? "2020_election.csv"
+                : "2024_election.csv";
 
-                // 1. 處理選舉資料
+            try {
+                const csvData = await d3.csv(csvFilename);
+                
+                // 重置統計狀態
                 parsedData = csvData;
                 totalSeats = parsedData.length;
+                partyStats = {};
+                dataByCounty = {};
 
+                // 統計與歸檔
                 parsedData.forEach(d => {
                     const party = d['當選政黨'];
                     partyStats[party] = (partyStats[party] || 0) + 1;
@@ -523,33 +547,65 @@
                     dataByCounty[countyName].push(d);
                 });
 
-                // 2. 關閉 Loading 遮罩
                 d3.select("#loading").style("display", "none");
 
-                // 3. 渲染初始全國統計
-                renderInitialState();
-
-                // 4. 繪製互動地圖
-                drawMap(geoData);
+                // 切換年份時：若之前有選取縣市，就直接更新顯示該縣市新年度的名單；否則顯示大盤
+                if (selectedCounty) {
+                    renderCountyData(selectedCounty);
+                } else {
+                    renderInitialState();
+                }
 
             } catch (error) {
-                // 若載入出錯，顯示友善提示
-                d3.select("#loading").text("資料載入失敗！請確認 CSV 與 TopoJSON 檔案與 index.html 位於同一個資料夾下。");
+                d3.select("#loading").text(`載入 ${year} 年資料失敗！請確認 ${csvFilename} 檔案已在同個專案夾中。`);
+                console.error(`Error loading data for ${year}: `, error);
+            }
+        }
+
+        // === 異步初始化啟動 ===
+        async function init() {
+            try {
+                // 1. 先一步載入 TopoJSON 台灣地圖 (只加載一次，節省效能與時間)
+                const geoData = await d3.json("taiwan-country.topo.json");
+                currentGeoData = geoData;
+
+                // 2. 繪製靜態互動地圖框架
+                drawMap(currentGeoData);
+
+                // 3. 讀取預設年份 (2020) 選舉資料
+                const defaultYear = d3.select("#year-select").node().value || "2020";
+                await loadYearData(defaultYear);
+
+            } catch (error) {
+                d3.select("#loading").text("初始化失敗！請確認專案資料夾中包含地圖及 CSV 檔案。");
                 console.error("Initialization failed: ", error);
             }
         }
 
-        // === 事件綁定 ===
-        d3.select("#reset-btn").on("click", renderInitialState);
+        // === 綁定事件監聽器 ===
         
+        // 年份切換
+        d3.select("#year-select").on("change", function(event) {
+            const year = event.target.value;
+            loadYearData(year);
+        });
+
+        // 重新整理回總盤
+        d3.select("#reset-btn").on("click", function() {
+            selectedCounty = null;
+            renderInitialState();
+        });
+        
+        // 原住民按鈕點選
         d3.select("#aboriginal-btn").on("click", function() {
-            // 原住民非實體縣市，清空所有地圖選取狀態並高亮原住民名單
+            // 原住民非實體縣市，清空地圖選取狀態並高亮原住民名單
             d3.selectAll(".county").classed("selected", false);
             d3.selectAll(".county-label").classed("selected-label", false);
+            selectedCounty = "原住民";
             renderCountyData("原住民");
         });
 
-        // 執行初始化
+        // 啟動程序
         init();
 
     </script>
