@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2020年中華民國立法委員區域暨原住民選舉分析</title>
+    <!-- 引入 D3.js -->
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <!-- 引入 TopoJSON 處理庫，以支援讀取 TopoJSON 檔案 -->
+    <script src="https://unpkg.com/topojson-client@3"></script>
+    <style>
+        /* 網頁基本設定 */
+        body {
+            margin: 0;
+            padding: 0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            font-family: "PingFang TC", "Helvetica Neue", Helvetica, Arial, sans-serif;
+            background-color: #FFFFF0; /* 象牙白色背景 */
+            color: #222222;            /* 深黑色字體 */
+            overflow: hidden;
+        }
+
+        /* 網頁上方 (約15%) */
+        header {
+            height: 15vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-bottom: 3px solid #D4A373;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            background-color: #FFFFF0;
+            z-index: 10;
+        }
+
+        header h1 {
+            font-size: 2.2rem;
+            letter-spacing: 2px;
+            margin: 0;
+        }
+
+        /* 網頁主畫面 (約85%) */
+        main {
+            height: 85vh;
+            display: flex;
+            flex-direction: row;
+        }
+
+        /* 主畫面左方 - 地圖區 (約65%) */
+        #left-panel {
+            width: 65%;
+            height: 100%;
+            position: relative;
+            background-color: #FAF8F2;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #map-container {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 地圖樣式 */
+        .county {
+            fill: #C69B6D;         /* 台灣地圖為土黃色 */
+            stroke: #FFFFF0;       /* 象牙白邊線 */
+            stroke-width: 0.8px;
+            cursor: pointer;
+            transition: fill 0.3s, stroke-width 0.3s;
+        }
+
+        .county:hover {
+            fill: #A87B4C;
+        }
+
+        .county.selected {
+            fill: #8A5A29 !important;
+            stroke-width: 1.5px;
+        }
+
+        /* 縣市名稱標籤樣式 - 顏色與大小保持完全一致 */
+        .county-label {
+            fill: #222222;          /* 統一使用深黑色，不隨狀態改變顏色 */
+            font-size: 11px;        /* 保持大小完全一致 */
+            font-weight: 600;
+            text-anchor: middle;
+            cursor: pointer;
+            user-select: none;
+            paint-order: stroke;
+            stroke: #FAF8F2;       /* 文字外框保護色，防止與地圖背景重疊時看不清 */
+            stroke-width: 3px;
+            stroke-linejoin: round;
+            transition: font-weight 0.2s; /* 僅對字型粗細作漸變 */
+        }
+
+        /* 懸停與選取時，移除大小變更，僅稍微加粗（font-weight）以提供視覺反饋 */
+        .county-label:hover {
+            font-weight: 800;
+        }
+
+        .county-label.selected-label {
+            font-weight: 800;
+        }
+
+        #aboriginal-btn {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            padding: 10px 20px;
+            font-size: 1rem;
+            background-color: #C69B6D;
+            color: #FFFFF0;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+            transition: background-color 0.3s;
+        }
+        #aboriginal-btn:hover { background-color: #A87B4C; }
+
+        /* 主畫面右方 - 資訊區 (約35%) */
+        #right-panel {
+            width: 35%;
+            height: 100%;
+            padding: 30px 40px;
+            box-sizing: border-box;
+            border-left: 2px solid #D4A373;
+            overflow-y: auto;
+            background-color: #FFFFF0;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .panel-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 25px;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #EAE3D2;
+        }
+
+        .panel-header h2 {
+            margin: 0;
+            font-size: 1.6rem;
+            color: #333;
+        }
+
+        #reset-btn {
+            padding: 8px 15px;
+            font-size: 0.9rem;
+            background-color: #4A4A4A;
+            color: #FFF;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            display: none; /* 初始隱藏 */
+            transition: background-color 0.2s;
+        }
+        #reset-btn:hover { background-color: #222; }
+
+        /* 總計長條圖樣式 */
+        .stat-row {
+            display: flex;
+            align-items: center;
+            margin-bottom: 18px;
+        }
+        .party-name {
+            width: 100px;
+            font-weight: bold;
+            font-size: 1.1rem;
+        }
+        .bar-container {
+            flex-grow: 1;
+            background-color: #EAE3D2;
+            height: 24px;
+            border-radius: 12px;
+            margin: 0 15px;
+            overflow: hidden;
+        }
+        .bar {
+            height: 100%;
+            transition: width 0.8s ease-out;
+        }
+        .seat-count {
+            width: 90px;
+            text-align: right;
+            font-size: 1rem;
+            font-weight: 500;
+        }
+
+        /* 縣市表格樣式 */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10px;
+        }
+        th, td {
+            padding: 12px 10px;
+            text-align: left;
+            border-bottom: 1px solid #EAE3D2;
+        }
+        th {
+            background-color: #F5ECD8;
+            font-weight: bold;
+            color: #555;
+        }
+        td.party-cell { font-weight: bold; }
+        
+        /* Loading 遮罩 */
+        #loading {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(255, 255, 240, 0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 1.5rem;
+            font-weight: bold;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>2020年中華民國立法委員區域暨原住民選舉分析</h1>
+    </header>
+    <main>
+        <div id="left-panel">
+            <div id="loading">載入地圖與資料中...</div>
+            <div id="map-container"></div>
+            <button id="aboriginal-btn">原住民選舉區資訊</button>
+        </div>
+        <div id="right-panel">
+            <div class="panel-header">
+                <h2 id="panel-title">全國當選席次與比例</h2>
+                <button id="reset-btn">回初始畫面</button>
+            </div>
+            <div id="panel-content">
+                <!-- 動態內容將會被插入在此處 -->
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // === 全域變數定義 ===
+        let parsedData = [];
+        let dataByCounty = {};
+        let totalSeats = 0;
+        let partyStats = {};
+
+        // 政黨代表色
+        const partyColors = {
+            "民主進步黨": "#1B9431",
+            "中國國民黨": "#000095",
+            "台灣基進": "#A73F24",
+            "無黨籍": "#666666"
+        };
+
+        // 縣市名稱標籤微調位移表 (x, y) - 已套用所有重疊與位置微調修正
+        const labelOffsets = {
+            "基隆市": [35, -5],   // 往東北偏移，不與新北市、台北市重疊
+            "台北市": [0, -5],    // 位於台北市版圖中心
+            "新北市": [30, 5],     // 往上移動
+            "桃園市": [-5, -15],   // 往上移動
+            "新竹市": [-20, -10], // 新竹市偏向海岸
+            "新竹縣": [20, 10],   // 新竹縣中段
+            "苗栗縣": [-15, -15], // 苗栗縣中心
+            "台中市": [5, -5],     // 往左上移動
+            "彰化縣": [-20, -5],   // 往上移動
+            "南投縣": [5, 0],      // 往上移動
+            "雲林縣": [-15, 5],    // 往下移動
+            "嘉義市": [-20, 10],  // 嘉義市微調
+            "嘉義縣": [25, -5],    // 往上移動
+            "台南市": [-10, 5],   // 台南市版圖中心
+            "高雄市": [-15, 15],   // 往下移動
+            "屏東縣": [5, 15],    // 屏東中部腹地
+            "宜蘭縣": [10, 15],   // 宜蘭平原正中心
+            "花蓮縣": [5, 0],     // 花蓮縱谷中段
+            "台東縣": [-5, 15],   // 台東縱谷中段
+            "澎湖縣": [0, -10],   // 澎湖本島正上方
+            "金門縣": [0, -15],   // 金門本島正上方
+            "連江縣": [0, 15]     // 連江縣正下方
+        };
+
+        // === 右側面板渲染 ===
+        
+        // 渲染初始畫面 (全國政黨比例)
+        function renderInitialState() {
+            d3.select("#panel-title").text("全國區域及原住民當選政黨比例");
+            d3.select("#reset-btn").style("display", "none");
+            
+            // 清除地圖與文字上的選擇標記
+            d3.selectAll(".county").classed("selected", false);
+            d3.selectAll(".county-label").classed("selected-label", false);
+
+            const contentDiv = d3.select("#panel-content");
+            contentDiv.html(""); // 清空內容
+
+            const sortedParties = Object.keys(partyStats).sort((a, b) => partyStats[b] - partyStats[a]);
+
+            sortedParties.forEach(party => {
+                const count = partyStats[party];
+                const percentage = ((count / totalSeats) * 100).toFixed(1);
+                const color = partyColors[party] || "#999";
+
+                const row = contentDiv.append("div").attr("class", "stat-row");
+                
+                row.append("div")
+                   .attr("class", "party-name")
+                   .text(party);
+
+                const barContainer = row.append("div").attr("class", "bar-container");
+                barContainer.append("div")
+                            .attr("class", "bar")
+                            .style("width", "0%")
+                            .style("background-color", color)
+                            .transition()
+                            .duration(800)
+                            .style("width", `${percentage}%`);
+
+                row.append("div")
+                   .attr("class", "seat-count")
+                   .text(`${count}席 (${percentage}%)`);
+            });
+        }
+
+        // 渲染縣市詳細資料表
+        function renderCountyData(countyName) {
+            d3.select("#panel-title").text(`${countyName} 立委當選名單`);
+            d3.select("#reset-btn").style("display", "block");
+            
+            const contentDiv = d3.select("#panel-content");
+            contentDiv.html(""); // 清空內容
+
+            const data = dataByCounty[countyName] || [];
+
+            if (data.length === 0) {
+                contentDiv.append("p").text("查無該區域資料。");
+                return;
+            }
+
+            const table = contentDiv.append("table");
+            const thead = table.append("thead").append("tr");
+            ["選舉區", "當選政黨", "當選人", "得票率"].forEach(h => {
+                thead.append("th").text(h);
+            });
+
+            const tbody = table.append("tbody");
+            data.forEach(row => {
+                const tr = tbody.append("tr");
+                tr.append("td").text(row['選舉區']);
+                
+                const party = row['當選政黨'];
+                tr.append("td")
+                  .attr("class", "party-cell")
+                  .style("color", partyColors[party] || "#555")
+                  .text(party);
+                  
+                tr.append("td").text(row['當選人']);
+                tr.append("td").text(row['得票率']);
+            });
+        }
+
+        // 高亮特定縣市的區塊與文字
+        function selectCountyVisuals(countyName) {
+            // 重置所有選取樣式
+            d3.selectAll(".county").classed("selected", false);
+            d3.selectAll(".county-label").classed("selected-label", false);
+
+            // 尋找並標記點擊的區塊
+            d3.selectAll(".county").filter(function(d) {
+                let name = (d.properties.name || d.properties.COUNTYNAME || "").replace(/臺/g, "台");
+                return name === countyName;
+            }).classed("selected", true);
+
+            // 尋找並標記點擊的文字
+            d3.selectAll(".county-label").filter(function(d) {
+                let name = (d.properties.name || d.properties.COUNTYNAME || "").replace(/臺/g, "台");
+                return name === countyName;
+            }).classed("selected-label", true);
+        }
+
+        // === D3.js 地圖繪製 ===
+        function drawMap(geoData) {
+            const container = d3.select("#map-container");
+            const width = container.node().getBoundingClientRect().width;
+            const height = container.node().getBoundingClientRect().height;
+
+            const svg = container.append("svg")
+                .attr("width", "100%")
+                .attr("height", "100%")
+                .attr("viewBox", `0 0 ${width} ${height}`)
+                .attr("preserveAspectRatio", "xMidYMid meet");
+
+            // 設定地圖投影
+            const projection = d3.geoMercator()
+                .center([120.3, 24.35])
+                .scale(height * 10)
+                .translate([width / 2, height / 2]);
+
+            const path = d3.geoPath().projection(projection);
+
+            // 解析 TopoJSON 轉換為 GeoJSON Feature Array
+            let features = [];
+            if (geoData.type === "Topology") {
+                const objectKey = Object.keys(geoData.objects)[0];
+                features = topojson.feature(geoData, geoData.objects[objectKey]).features;
+            } else {
+                features = geoData.features;
+            }
+
+            const g = svg.append("g");
+
+            // 1. 繪製各縣市地圖區塊 (Paths)
+            g.selectAll("path")
+                .data(features)
+                .enter()
+                .append("path")
+                .attr("class", "county")
+                .attr("d", path)
+                .on("click", function(event, d) {
+                    let rawName = d.properties.name || d.properties.COUNTYNAME;
+                    let cName = rawName.replace(/臺/g, "台"); 
+                    
+                    selectCountyVisuals(cName);
+                    renderCountyData(cName);
+                })
+                // 滑鼠懸停於區塊：同步讓對應的文字標籤呈現粗體高亮（字體大小維持一致）
+                .on("mouseover", function(event, d) {
+                    let rawName = d.properties.name || d.properties.COUNTYNAME;
+                    let cName = rawName.replace(/臺/g, "台"); 
+                    d3.selectAll(".county-label").filter(function(labelData) {
+                        let labelName = (labelData.properties.name || labelData.properties.COUNTYNAME || "").replace(/臺/g, "台");
+                        return labelName === cName;
+                    }).style("font-weight", "800");
+                })
+                .on("mouseout", function(event, d) {
+                    let rawName = d.properties.name || d.properties.COUNTYNAME;
+                    let cName = rawName.replace(/臺/g, "台"); 
+                    // 恢復原樣（已選取者則保持選取樣式）
+                    d3.selectAll(".county-label").filter(function(labelData) {
+                        let labelName = (labelData.properties.name || labelData.properties.COUNTYNAME || "").replace(/臺/g, "台");
+                        return labelName === cName && !d3.select(this).classed("selected-label");
+                    }).style("font-weight", null);
+                });
+
+            // 2. 繪製各縣市名稱標籤 (Text) - 字型大小固定為 11px
+            g.selectAll("text")
+                .data(features)
+                .enter()
+                .append("text")
+                .attr("class", "county-label")
+                .attr("transform", function(d) {
+                    // 取得基礎中心點
+                    let centroid = path.centroid(d);
+                    let name = (d.properties.name || d.properties.COUNTYNAME).replace(/臺/g, "台");
+                    
+                    // 套用精準微調偏移，徹底拉開密集縣市名稱
+                    if (labelOffsets[name]) {
+                        centroid[0] += labelOffsets[name][0];
+                        centroid[1] += labelOffsets[name][1];
+                    }
+                    return `translate(${centroid})`;
+                })
+                .attr("dy", ".35em")
+                .text(d => {
+                    let name = d.properties.name || d.properties.COUNTYNAME || "";
+                    return name.replace(/臺/g, "台");
+                })
+                // 點擊文字標籤時，觸發該縣市資料加載與高亮
+                .on("click", function(event, d) {
+                    let rawName = d.properties.name || d.properties.COUNTYNAME;
+                    let cName = rawName.replace(/臺/g, "台"); 
+                    
+                    selectCountyVisuals(cName);
+                    renderCountyData(cName);
+                })
+                // 滑鼠懸停文字標籤：高亮該地圖區塊
+                .on("mouseover", function(event, d) {
+                    let rawName = d.properties.name || d.properties.COUNTYNAME;
+                    let cName = rawName.replace(/臺/g, "台"); 
+                    d3.selectAll(".county").filter(function(pathData) {
+                        let pathName = (pathData.properties.name || pathData.properties.COUNTYNAME || "").replace(/臺/g, "台");
+                        return pathName === cName;
+                    }).style("fill", "#A87B4C");
+                })
+                .on("mouseout", function(event, d) {
+                    d3.selectAll(".county").style("fill", null); // 恢復預設
+                });
+        }
+
+        // === 異步載入與初始化啟動 ===
+        async function init() {
+            try {
+                // 同時動態加載同目錄下的 CSV 與 TopoJSON 檔案
+                const [csvData, geoData] = await Promise.all([
+                    d3.csv("2020_election.csv"),
+                    d3.json("taiwan-country.topo.json")
+                ]);
+
+                // 1. 處理選舉資料
+                parsedData = csvData;
+                totalSeats = parsedData.length;
+
+                parsedData.forEach(d => {
+                    const party = d['當選政黨'];
+                    partyStats[party] = (partyStats[party] || 0) + 1;
+
+                    let rawCounty = d['選舉區'].substring(0, 3);
+                    if (d['選舉區'].includes("原住民")) {
+                        rawCounty = "原住民";
+                    }
+                    
+                    let countyName = rawCounty.replace(/臺/g, "台");
+
+                    if (!dataByCounty[countyName]) {
+                        dataByCounty[countyName] = [];
+                    }
+                    dataByCounty[countyName].push(d);
+                });
+
+                // 2. 關閉 Loading 遮罩
+                d3.select("#loading").style("display", "none");
+
+                // 3. 渲染初始全國統計
+                renderInitialState();
+
+                // 4. 繪製互動地圖
+                drawMap(geoData);
+
+            } catch (error) {
+                // 若載入出錯，顯示友善提示
+                d3.select("#loading").text("資料載入失敗！請確認 CSV 與 TopoJSON 檔案與 index.html 位於同一個資料夾下。");
+                console.error("Initialization failed: ", error);
+            }
+        }
+
+        // === 事件綁定 ===
+        d3.select("#reset-btn").on("click", renderInitialState);
+        
+        d3.select("#aboriginal-btn").on("click", function() {
+            // 原住民非實體縣市，清空所有地圖選取狀態並高亮原住民名單
+            d3.selectAll(".county").classed("selected", false);
+            d3.selectAll(".county-label").classed("selected-label", false);
+            renderCountyData("原住民");
+        });
+
+        // 執行初始化
+        init();
+
+    </script>
+</body>
+</html>
